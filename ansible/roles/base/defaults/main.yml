@@ -1,0 +1,15 @@
+base_paquetes:
+  - htop
+  - jq
+  - curl
+  - git
+  - unattended-upgrades
+  - fail2ban
+base_zona_horaria: Europe/Madrid
+base_sysctl:
+  fs.inotify.max_user_watches: 524288
+  fs.inotify.max_user_instances: 512
+base_servicios:
+  - k3s
+  - fail2ban
+  - unattended-upgrades

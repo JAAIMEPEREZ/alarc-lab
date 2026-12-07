@@ -1,0 +1,5 @@
+- name: Configuración base de alarc
+  hosts: servidores
+  become: true
+  roles:
+    - base

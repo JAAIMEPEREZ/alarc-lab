@@ -1,0 +1,43 @@
+- name: Paquetes base instalados
+  ansible.builtin.apt:
+    name: "{{ base_paquetes }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Zona horaria del servidor
+  community.general.timezone:
+    name: "{{ base_zona_horaria }}"
+
+- name: Límites de inotify recomendados para k3s
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/90-k3s.conf
+    reload: true
+  loop: "{{ base_sysctl | dict2items }}"
+
+- name: Cortafuegos abierto solo a la red de pods y servicios de k3s
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ item.cidr }}"
+    comment: "{{ item.comentario }}"
+  loop:
+    - { cidr: 10.42.0.0/16, comentario: "k3s pods" }
+    - { cidr: 10.43.0.0/16, comentario: "k3s services" }
+
+- name: Servicios activos y habilitados al arrancar
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: "{{ base_servicios }}"
+
+- name: El nodo de Kubernetes está Ready
+  ansible.builtin.command: kubectl get nodes --no-headers
+  register: nodos
+  changed_when: false
+  check_mode: false
+  failed_when: "' Ready ' not in nodos.stdout"
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
