@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: estado-html
+  namespace: lab
+data:
+  index.html: |
+    <!doctype html>
+    <html lang="es"><meta charset="utf-8"><title>alarc · k3s</title>
+    <h1>alarc · k3s</h1>
+    <p>Servido desde Kubernetes (k3s) en alarc.</p>
+    </html>

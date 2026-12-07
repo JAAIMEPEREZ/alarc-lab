@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-html
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  index.html: |
+    <!doctype html>
+    <html lang="es"><meta charset="utf-8"><title>alarc · k3s</title>
+    <h1>alarc · k3s</h1>
+    <p>{{ .Values.mensaje }}</p>
+    <p>Chart {{ .Chart.Version }} · revisión {{ .Release.Revision }}</p>
+    </html>

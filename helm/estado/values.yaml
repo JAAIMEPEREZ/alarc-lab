@@ -1,0 +1,15 @@
+replicaCount: 2
+image:
+  repository: nginxinc/nginx-unprivileged
+  tag: stable-alpine
+  pullPolicy: IfNotPresent
+mensaje: "Servido desde Kubernetes (k3s) en alarc, desplegado con Helm."
+service:
+  port: 80
+resources:
+  requests:
+    cpu: 10m
+    memory: 16Mi
+  limits:
+    cpu: 100m
+    memory: 64Mi

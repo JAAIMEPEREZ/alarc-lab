@@ -1,0 +1,6 @@
+apiVersion: v2
+name: estado
+description: Página de estado de alarc servida desde k3s
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
