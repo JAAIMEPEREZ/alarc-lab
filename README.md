@@ -1,28 +1,28 @@
 # alarc-lab
 
-Laboratorio DevOps en alarc, mi servidor de casa: Ubuntu 24.04, 4 núcleos y 11 GiB de RAM, compartido con otros servicios en Docker. Una misma aplicación web sencilla se despliega en k3s de tres formas: con manifiestos, con un chart de Helm propio desde un pipeline de Jenkins y con Terraform. Ansible prepara el sistema que necesita el clúster.
+DevOps lab on alarc, my home server (Ubuntu 24.04, 4 cores, 11 GiB of RAM), which also runs other services in Docker. A small web app is deployed on k3s in three ways: plain manifests, my own Helm chart through a Jenkins pipeline, and Terraform. Ansible prepares the host the cluster runs on.
 
-| Pieza | Versión | Dónde |
+| Component | Version | Where |
 |---|---|---|
-| k3s, un nodo, sin Traefik ni ServiceLB | v1.37.3+k3s1 | `k8s/` |
+| k3s, single node, Traefik and ServiceLB disabled | v1.37.3+k3s1 | `k8s/` |
 | Helm | 4.3 | `helm/` |
-| Jenkins en k3s, chart oficial y plugin de Kubernetes | 2.580.3 | `jenkins/`, `Jenkinsfile` |
+| Jenkins in k3s, official chart and Kubernetes plugin | 2.580.3 | `jenkins/`, `Jenkinsfile` |
 | Ansible | core 2.21 | `ansible/` |
-| Terraform con los providers kubernetes 3.6 y helm 3.3 | 1.17 | `terraform/` |
+| Terraform with the kubernetes 3.6 and helm 3.3 providers | 1.17 | `terraform/` |
 
 ```mermaid
 flowchart LR
   gh["GitHub: alarc-lab"]
   subgraph alarc["alarc · Ubuntu 24.04"]
-    an["Ansible: rol base"] --> so["Paquetes, sysctl, ufw y servicios"]
+    an["Ansible: base role"] --> so["Packages, sysctl, ufw, services"]
     tf["Terraform"]
     ku["kubectl apply"]
     subgraph k3s["k3s"]
       jk["Jenkins · ns jenkins"]
-      ag["Pod agente efímero · SA deployer"]
+      ag["Ephemeral agent pod · SA deployer"]
       lh["ns lab-helm · release estado"]
-      lt["ns lab-tf · cuota, Pod Security y release estado"]
-      lb["ns lab · manifiestos"]
+      lt["ns lab-tf · quota, Pod Security, release estado"]
+      lb["ns lab · manifests"]
     end
   end
   gh -->|checkout| jk
@@ -32,18 +32,18 @@ flowchart LR
   ku --> lb
 ```
 
-## k8s: manifiestos
+## k8s: manifests
 
 ```bash
 curl -sfL https://get.k3s.io | sh -s - --disable=traefik --disable=servicelb
 kubectl apply -f k8s/estado/
 ```
 
-Namespace, ConfigMap con la página, Deployment de dos réplicas y Service ClusterIP. La imagen es `nginx-unprivileged`: el pod corre sin root (`runAsNonRoot`), con sondas de readiness y liveness y con requests y limits de CPU y memoria.
+Namespace, a ConfigMap with the page, a two-replica Deployment and a ClusterIP Service. The image is `nginx-unprivileged`: the pod runs as non-root (`runAsNonRoot`), with readiness and liveness probes and CPU and memory requests and limits.
 
-## helm: chart propio
+## helm: chart
 
-El mismo despliegue empaquetado como chart. El Deployment lleva la anotación `checksum/config` con el hash del ConfigMap, así que cambiar la configuración provoca un rolling update de los pods. El release se ha actualizado con `helm upgrade` y devuelto a una revisión anterior con `helm rollback`.
+The same deployment packaged as a chart. The Deployment carries a `checksum/config` annotation with the hash of the ConfigMap, so a configuration change triggers a rolling update. The release has been upgraded with `helm upgrade` and taken back to an earlier revision with `helm rollback`.
 
 ```bash
 helm upgrade --install estado helm/estado -n lab-helm --create-namespace
@@ -51,13 +51,13 @@ helm history estado -n lab-helm
 helm rollback estado 1 -n lab-helm
 ```
 
-## jenkins y Jenkinsfile: CI/CD
+## jenkins and Jenkinsfile: CI/CD
 
-Jenkins se instala con su chart oficial, con limits y heap ajustados (`-Xmx1g`) porque comparte la máquina con otros servicios. No está expuesto: el Service es ClusterIP y entro con `kubectl port-forward` a través de un túnel SSH.
+Jenkins is installed from its official chart, with limits and a heap size (`-Xmx1g`) sized for a machine it shares with other services. It is not exposed: the Service is ClusterIP and I reach it with `kubectl port-forward` over an SSH tunnel.
 
-El pipeline es declarativo y se ejecuta en un pod agente efímero que crea el plugin de Kubernetes con la imagen `alpine/helm`. Etapas: `helm lint`, `helm template`, `helm upgrade --install --rollback-on-failure` (en Helm 4 sustituye a `--atomic`) y comprobación con `helm status` y `helm history`.
+The pipeline is declarative and runs on an ephemeral agent pod that the Kubernetes plugin creates from the `alpine/helm` image. Stages: `helm lint`, `helm template`, `helm upgrade --install --rollback-on-failure` (the Helm 4 replacement for `--atomic`), and a check with `helm status` and `helm history`.
 
-El agente usa la ServiceAccount `deployer`, cuyo Role solo da permisos en `lab-helm`. Incluye `secrets` porque Helm guarda en ellos el estado de cada release.
+The agent uses the `deployer` ServiceAccount, whose Role only grants permissions in `lab-helm`. It includes `secrets` because Helm stores each release's state in them.
 
 ```bash
 kubectl apply -f jenkins/rbac-deployer.yaml
@@ -65,19 +65,19 @@ kubectl auth can-i create deployments -n lab-helm --as=system:serviceaccount:jen
 kubectl auth can-i create deployments -n default --as=system:serviceaccount:jenkins:deployer    # no
 ```
 
-## ansible: configuración del servidor
+## ansible: host configuration
 
-El rol `base` instala paquetes, fija la zona horaria, sube los límites de inotify que pide k3s, permite en ufw las redes de pods y servicios del clúster, se asegura de que k3s, fail2ban y unattended-upgrades estén activos y arranquen con el sistema, y comprueba que el nodo esté `Ready`. Es idempotente: después de aplicarlo, la segunda ejecución termina con `changed=0`.
+The `base` role installs packages, sets the time zone, raises the inotify limits k3s needs, allows the cluster's pod and service networks through ufw, makes sure k3s, fail2ban and unattended-upgrades are running and enabled at boot, and checks that the node is `Ready`. It is idempotent: after it has been applied, a second run ends with `changed=0`.
 
 ```bash
 cd ansible
-ansible-playbook site.yml --check --diff   # simulación
+ansible-playbook site.yml --check --diff   # dry run
 ansible-playbook site.yml
 ```
 
-## terraform: infraestructura como código
+## terraform: infrastructure as code
 
-Con los providers de Kubernetes y Helm crea el namespace `lab-tf` con etiquetas de Pod Security Admission (exige el perfil baseline y avisa de lo que no cumpliría restricted), una ResourceQuota y el release del chart en modo atómico, con los valores pasados con `yamlencode`. El estado es local y queda fuera del repositorio.
+With the Kubernetes and Helm providers it creates the `lab-tf` namespace with Pod Security Admission labels (it enforces the baseline profile and warns about anything that would fail restricted), a ResourceQuota, and the chart's release in atomic mode, with values passed through `yamlencode`. State is local and kept out of the repository.
 
 ```bash
 cd terraform
@@ -86,23 +86,25 @@ terraform plan -out=lab.tfplan
 terraform apply lab.tfplan
 ```
 
-Prueba de drift: un cambio hecho a mano en la cuota aparece en el siguiente plan, y `apply` lo devuelve al valor del código.
+Drift test: a manual change to the quota appears in the next plan, and `apply` puts back the value from the code.
 
 ```bash
 kubectl -n lab-tf patch resourcequota cuota --type merge -p '{"spec":{"hard":{"pods":"20"}}}'
 terraform plan   # ~ "pods" = "20" -> "10"
 ```
 
-## Decisiones
+## Design decisions
 
-- Sin Traefik ni ServiceLB, porque el servidor ya tiene un nginx en los puertos 80 y 443.
-- El cortafuegos no abre ni la API de Kubernetes ni Jenkins.
-- Mínimo privilegio en CI/CD: el pipeline no puede tocar nada fuera de `lab-helm`.
-- Versiones fijadas: imagen de Helm en el pipeline, rangos de providers en Terraform y `.terraform.lock.hcl` en el repositorio.
+- No Traefik or ServiceLB, because the server already has Nginx on ports 80 and 443.
+- The firewall exposes neither the Kubernetes API nor Jenkins.
+- Least privilege in CI/CD: the pipeline cannot touch anything outside `lab-helm`.
+- Pinned versions: the Helm image in the pipeline, provider ranges in Terraform, and `.terraform.lock.hcl` committed.
 
-## Siguientes pasos
+## Next steps
 
-- Endurecer el chart para el perfil restricted (`allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `seccompProfile: RuntimeDefault` y sistema de ficheros de solo lectura) y pasar `lab-tf` a `enforce: restricted`.
-- Estado remoto de Terraform con bloqueo.
-- Etapa de `terraform plan` en el pipeline.
-- Métricas con Prometheus y Grafana.
+- Harden the chart for the restricted profile (`allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `seccompProfile: RuntimeDefault` and a read-only root filesystem) and switch `lab-tf` to `enforce: restricted`.
+- Remote Terraform state with locking.
+- A `terraform plan` stage in the pipeline.
+- Metrics with Prometheus and Grafana.
+
+Names and messages inside the code are in Spanish.
