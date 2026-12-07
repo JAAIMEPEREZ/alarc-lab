@@ -1,0 +1,14 @@
+controller:
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "512Mi"
+    limits:
+      cpu: "1500m"
+      memory: "1536Mi"
+  javaOpts: "-Xms256m -Xmx1g"
+  serviceType: ClusterIP
+persistence:
+  enabled: true
+  storageClass: local-path
+  size: 8Gi
