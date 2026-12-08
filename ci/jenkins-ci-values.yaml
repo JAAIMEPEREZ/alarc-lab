@@ -1,0 +1,36 @@
+# Overrides for the throwaway Jenkins that CI installs on kind, on top of jenkins/values.yaml.
+# The job is created as code (JCasC + Job DSL) and builds the exact commit under test:
+# the workflow replaces __REPO_URL__ and __REF__ before installing the chart.
+controller:
+  additionalPlugins:
+    - job-dsl:latest
+    - pipeline-graph-view:latest
+  probes:
+    startupProbe:
+      failureThreshold: 30   # plugins are downloaded on first start
+  JCasC:
+    security:
+      globalJobDslSecurityConfiguration:
+        useScriptSecurity: false   # the only script is the one below, from this repository
+    configScripts:
+      alarc-lab-job: |
+        jobs:
+          - script: |
+              pipelineJob('alarc-lab') {
+                description('Lint, render, deploy and verify the estado chart, from the Jenkinsfile in alarc-lab.')
+                definition {
+                  cpsScm {
+                    scm {
+                      git {
+                        remote { url('__REPO_URL__') }
+                        branch('__REF__')
+                      }
+                    }
+                    scriptPath('Jenkinsfile')
+                    lightweight(false)
+                  }
+                }
+              }
+
+persistence:
+  enabled: false   # nothing to keep: the cluster is deleted at the end of the job

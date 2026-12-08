@@ -33,11 +33,23 @@
     enabled: true
   loop: "{{ base_servicios }}"
 
+- name: K3s arranca con el servidor solo si base_k3s_encendido es true
+  ansible.builtin.systemd_service:
+    name: k3s
+    enabled: "{{ base_k3s_encendido }}"
+
+- name: K3s en marcha cuando el laboratorio está encendido
+  ansible.builtin.systemd_service:
+    name: k3s
+    state: started
+  when: base_k3s_encendido
+
 - name: El nodo de Kubernetes está Ready
   ansible.builtin.command: kubectl get nodes --no-headers
-  register: nodos
+  register: base_nodos
   changed_when: false
   check_mode: false
-  failed_when: "' Ready ' not in nodos.stdout"
+  failed_when: "' Ready ' not in base_nodos.stdout"
   environment:
     KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  when: base_k3s_encendido
