@@ -18,7 +18,7 @@ env:
   KUBECONFORM_VERSION: v0.8.0
   TERRAFORM_VERSION: 1.17.3
   JENKINS_CHART_VERSION: 5.14.18  # Jenkins 2.580.3, as on alarc
-  ANSIBLE_VERSION: 15.1.0
+  ANSIBLE_VERSION: 14.7.0          # ansible-core 2.21, as on alarc (and Python 3.12 on the runner)
   ANSIBLE_LINT_VERSION: 26.11.1
   PLAYWRIGHT_VERSION: 1.65.3
 
