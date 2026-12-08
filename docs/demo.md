@@ -76,5 +76,5 @@ sudo scripts/lab.sh stop
 ## Questions worth having an answer for
 
 - **Why no Traefik or ServiceLB?** alarc already runs Nginx on 80 and 443; nothing in the lab is published.
-- **Why is Jenkins capped at 1 GB of heap?** It shares 12 GB with production services. For the same reason the lab is not left running.
+- **Why is Jenkins capped at 1 GB of heap?** It shares 11 GiB of RAM with production services. For the same reason the lab is not left running.
 - **What would change in production?** Remote Terraform state with locking, the chart hardened for the restricted Pod Security profile, images pinned by digest, and Jenkins agents with their own node pool.

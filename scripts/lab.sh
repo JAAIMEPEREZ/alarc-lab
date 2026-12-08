@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The lab runs on demand: alarc also runs production services in 12 GB of RAM,
+# The lab runs on demand: alarc also runs production services in 11 GiB of RAM,
 # so k3s and Jenkins are only up for a working or demo session.
 # Usage: sudo scripts/lab.sh start|stop|status|jenkins
 set -euo pipefail

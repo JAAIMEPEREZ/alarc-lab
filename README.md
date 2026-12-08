@@ -135,7 +135,7 @@ No changes. Your infrastructure matches the configuration.
 
 ## Running on demand
 
-alarc also runs production services in 12 GB of RAM, so k3s and Jenkins are only up for a working or demo session. [`scripts/lab.sh`](scripts/lab.sh) wraps it:
+alarc also runs production services in 11 GiB of RAM, so k3s and Jenkins are only up for a working or demo session. [`scripts/lab.sh`](scripts/lab.sh) wraps it:
 
 ```bash
 sudo scripts/lab.sh start     # k3s, node Ready, Jenkins rolled out
