@@ -10,6 +10,8 @@ base_sysctl:
   fs.inotify.max_user_watches: 524288
   fs.inotify.max_user_instances: 512
 base_servicios:
-  - k3s
   - fail2ban
   - unattended-upgrades
+# k3s va bajo demanda: el servidor comparte 12 GB con servicios en producción.
+# Con false, k3s no arranca con el servidor (scripts/lab.sh lo enciende y lo apaga).
+base_k3s_encendido: false

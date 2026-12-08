@@ -1,0 +1,237 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HELM_VERSION: v4.3.2            # same as the alpine/helm image in the Jenkinsfile
+  KUBECONFORM_VERSION: v0.8.0
+  TERRAFORM_VERSION: 1.17.3
+  JENKINS_CHART_VERSION: 5.14.18  # Jenkins 2.580.3, as on alarc
+  ANSIBLE_VERSION: 14.7.0          # ansible-core 2.21, as on alarc (and Python 3.12 on the runner)
+  ANSIBLE_LINT_VERSION: 26.11.1
+  PLAYWRIGHT_VERSION: 1.65.3
+
+jobs:
+  lint:
+    name: Lint and validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: azure/setup-helm@v5
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Install kubeconform (checksum verified)
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP/bin"
+          base="https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}"
+          curl -fsSLO "$base/kubeconform-linux-amd64.tar.gz"
+          curl -fsSLO "$base/CHECKSUMS"
+          sha256sum --check --ignore-missing CHECKSUMS
+          tar -xzf kubeconform-linux-amd64.tar.gz kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Helm lint and render
+        run: |
+          helm lint helm/estado
+          helm template estado helm/estado --namespace lab-helm > "$RUNNER_TEMP/estado.yaml"
+
+      - name: Validate manifests against the Kubernetes schemas
+        run: kubeconform -strict -summary k8s/estado/ jenkins/rbac-deployer.yaml "$RUNNER_TEMP/estado.yaml"
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform fmt and validate
+        working-directory: terraform
+        run: |
+          terraform fmt -check -recursive -diff
+          terraform init -backend=false -input=false
+          terraform validate
+
+      - name: Ansible syntax check and lint
+        working-directory: ansible
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible"
+          "$RUNNER_TEMP/ansible/bin/pip" install --quiet "ansible==${ANSIBLE_VERSION}" "ansible-lint==${ANSIBLE_LINT_VERSION}"
+          "$RUNNER_TEMP/ansible/bin/ansible-playbook" --syntax-check site.yml
+          "$RUNNER_TEMP/ansible/bin/ansible-lint"
+
+      - name: Shell scripts
+        run: shellcheck ci/*.sh scripts/*.sh
+
+  deploy:
+    name: Deploy on kind (manifests, Helm, RBAC, Terraform)
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: azure/setup-helm@v5
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - uses: helm/kind-action@v1.15.2
+        with:
+          cluster_name: lab
+
+      - name: Plain manifests (namespace lab)
+        run: |
+          kubectl apply -f k8s/estado/
+          kubectl -n lab rollout status deployment/estado --timeout=180s
+          ci/smoke.sh lab estado "Servido desde Kubernetes"
+
+      - name: Helm install, upgrade and rollback (namespace lab-helm)
+        run: |
+          checksum() { kubectl -n lab-helm get deployment estado -o jsonpath='{.spec.template.metadata.annotations.checksum\/config}'; }
+          helm upgrade --install estado helm/estado -n lab-helm --create-namespace --rollback-on-failure --timeout 3m
+          ci/smoke.sh lab-helm estado "desplegado con Helm"
+          first=$(checksum)
+          helm upgrade estado helm/estado -n lab-helm --reuse-values --set-string mensaje="Revision 2 from CI" --rollback-on-failure --timeout 3m
+          ci/smoke.sh lab-helm estado "Revision 2 from CI"
+          second=$(checksum)
+          test "$first" != "$second"   # a new ConfigMap rolls the pods
+          helm rollback estado 1 -n lab-helm --wait --timeout 3m
+          ci/smoke.sh lab-helm estado "desplegado con Helm"
+          test "$(checksum)" = "$first"
+          helm history estado -n lab-helm
+
+      - name: Least privilege for the pipeline ServiceAccount
+        run: |
+          kubectl create namespace jenkins
+          kubectl apply -f jenkins/rbac-deployer.yaml
+          sa=system:serviceaccount:jenkins:deployer
+          test "$(kubectl auth can-i create deployments -n lab-helm --as="$sa")" = yes
+          test "$(kubectl auth can-i create deployments -n default --as="$sa" || true)" = no
+          test "$(kubectl auth can-i get secrets -n kube-system --as="$sa" || true)" = no
+          echo "deployer: can deploy to lab-helm, cannot touch default or kube-system"
+
+      - name: Terraform apply and drift check (namespace lab-tf)
+        working-directory: terraform
+        run: |
+          export TF_VAR_kubeconfig="$HOME/.kube/config"
+          terraform init -input=false
+          terraform apply -auto-approve -input=false
+          terraform output
+          ../ci/smoke.sh lab-tf estado "Desplegado con Terraform"
+          # Drift: change the quota by hand; the plan must show it and apply must undo it.
+          kubectl -n lab-tf patch resourcequota cuota --type merge -p '{"spec":{"hard":{"pods":"20"}}}'
+          set +e
+          terraform plan -detailed-exitcode -input=false -no-color > "$RUNNER_TEMP/drift.txt"
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/drift.txt"
+          test "$code" -eq 2
+          grep -F '"20" -> "10"' "$RUNNER_TEMP/drift.txt"
+          terraform apply -auto-approve -input=false
+          terraform plan -detailed-exitcode -input=false
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "### Cluster after the run"
+            echo '```'
+            for ns in lab lab-helm lab-tf; do kubectl -n "$ns" get deployment,pods 2>/dev/null || true; echo; done
+            echo '```'
+            echo "### Helm"
+            echo '```'
+            helm list -A 2>/dev/null || true
+            echo
+            helm history estado -n lab-helm 2>/dev/null || true
+            echo '```'
+            echo "### Terraform drift check"
+            echo '```'
+            grep -E 'resourcequota|"pods"|Plan:' "$RUNNER_TEMP/drift.txt" 2>/dev/null || echo "(no drift output)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  jenkins:
+    name: Jenkins pipeline end to end
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: azure/setup-helm@v5
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - uses: helm/kind-action@v1.15.2
+        with:
+          cluster_name: jenkins
+
+      - name: Install Jenkins from its official chart
+        env:
+          REPO_URL: ${{ github.server_url }}/${{ github.event.pull_request.head.repo.full_name || github.repository }}.git
+          REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          kubectl create namespace jenkins
+          kubectl create namespace lab-helm
+          kubectl apply -f jenkins/rbac-deployer.yaml
+          sed -e "s|__REPO_URL__|${REPO_URL}|" -e "s|__REF__|${REF}|" ci/jenkins-ci-values.yaml > "$RUNNER_TEMP/jenkins-ci.yaml"
+          helm repo add jenkins https://charts.jenkins.io
+          helm upgrade --install jenkins jenkins/jenkins --version "$JENKINS_CHART_VERSION" -n jenkins \
+            -f jenkins/values.yaml -f "$RUNNER_TEMP/jenkins-ci.yaml" --wait --timeout 20m
+
+      - name: Run the Jenkinsfile pipeline
+        run: ci/jenkins-run.sh "$RUNNER_TEMP/out"
+
+      - name: Screenshots of Jenkins and of the deployed page
+        if: ${{ !cancelled() }}
+        env:
+          # With the "screenshots" label on a pull request, the PNGs are also printed in the log
+          # (base64), to refresh docs/img without downloading the artifact.
+          PRINT_SCREENSHOTS: ${{ contains(github.event.pull_request.labels.*.name, 'screenshots') }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pw"
+          "$RUNNER_TEMP/pw/bin/pip" install --quiet "playwright==${PLAYWRIGHT_VERSION}"
+          "$RUNNER_TEMP/pw/bin/python" -m playwright install --with-deps chromium
+          ci/screenshots.sh "$RUNNER_TEMP/pw/bin/python" "$RUNNER_TEMP/out"
+          if [ "$PRINT_SCREENSHOTS" = true ]; then
+            for f in "$RUNNER_TEMP"/out/*.png; do
+              echo "::group::$(basename "$f") in base64"
+              echo "PNG-BEGIN $(basename "$f")"
+              base64 -w 76 "$f"
+              echo "PNG-END $(basename "$f")"
+              echo "::endgroup::"
+            done
+          fi
+
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide || true
+          kubectl -n jenkins describe pod -l app.kubernetes.io/component=jenkins-controller || true
+          kubectl -n jenkins logs statefulset/jenkins -c jenkins --tail=200 || true
+          kubectl -n jenkins logs statefulset/jenkins -c init --tail=100 || true
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: jenkins-run
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: warn
+          retention-days: 30
