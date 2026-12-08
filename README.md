@@ -106,6 +106,33 @@ terraform plan   # ~ "pods" = "20" -> "10"
 
 Tool versions are pinned in the workflow and match the ones on alarc.
 
+### From the CI run
+
+The Jenkins job created as code runs the `Jenkinsfile` on an ephemeral agent pod, deploys the chart and verifies it (screenshots taken by CI on the kind cluster):
+
+![Jenkins stage graph: Checkout SCM, Lint, Render, Deploy and Verify, all passed, with the helm history output of the Verify stage](docs/img/jenkins-stages.png)
+
+| End of the console log | Page deployed by the build |
+|---|---|
+| ![Console log ending with the two estado pods Running and Finished: SUCCESS](docs/img/jenkins-console.png) | ![The deployed page: alarc · k3s, Desplegado por Jenkins en el build 1, Chart 0.1.0 · revisión 1](docs/img/estado-page.png) |
+
+The deploy job on the same run (columns trimmed):
+
+```text
+$ helm history estado -n lab-helm
+REVISION  STATUS      DESCRIPTION
+1         superseded  Install complete
+2         superseded  Upgrade complete
+3         deployed    Rollback to 1
+
+$ kubectl -n lab-tf patch resourcequota cuota --type merge -p '{"spec":{"hard":{"pods":"20"}}}'
+$ terraform plan -detailed-exitcode     # exit code 2: drift
+              ~ "pods"            = "20" -> "10"
+Plan: 0 to add, 1 to change, 0 to destroy.
+$ terraform apply -auto-approve && terraform plan -detailed-exitcode
+No changes. Your infrastructure matches the configuration.
+```
+
 ## Running on demand
 
 alarc also runs production services in 12 GB of RAM, so k3s and Jenkins are only up for a working or demo session. [`scripts/lab.sh`](scripts/lab.sh) wraps it:
