@@ -1,5 +1,7 @@
 # alarc-lab
 
+[![CI](https://github.com/JAAIMEPEREZ/alarc-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/JAAIMEPEREZ/alarc-lab/actions/workflows/ci.yml)
+
 DevOps lab on alarc, my home server (Ubuntu 24.04, 4 cores, 11 GiB of RAM), which also runs other services in Docker. A small web app is deployed on k3s in three ways: plain manifests, my own Helm chart through a Jenkins pipeline, and Terraform. Ansible prepares the host the cluster runs on.
 
 | Component | Version | Where |
@@ -9,6 +11,7 @@ DevOps lab on alarc, my home server (Ubuntu 24.04, 4 cores, 11 GiB of RAM), whic
 | Jenkins in k3s, official chart and Kubernetes plugin | 2.580.3 | `jenkins/`, `Jenkinsfile` |
 | Ansible | core 2.21 | `ansible/` |
 | Terraform with the kubernetes 3.6 and helm 3.3 providers | 1.17 | `terraform/` |
+| CI: GitHub Actions on throwaway kind clusters | kind 0.33 | `.github/workflows/`, `ci/` |
 
 ```mermaid
 flowchart LR
@@ -67,7 +70,7 @@ kubectl auth can-i create deployments -n default --as=system:serviceaccount:jenk
 
 ## ansible: host configuration
 
-The `base` role installs packages, sets the time zone, raises the inotify limits k3s needs, allows the cluster's pod and service networks through ufw, makes sure k3s, fail2ban and unattended-upgrades are running and enabled at boot, and checks that the node is `Ready`. It is idempotent: after it has been applied, a second run ends with `changed=0`.
+The `base` role installs packages, sets the time zone, raises the inotify limits k3s needs, allows the cluster's pod and service networks through ufw, and makes sure fail2ban and unattended-upgrades are running and enabled at boot. k3s only starts with the server when `base_k3s_encendido` is true, and the node is then checked to be `Ready` (see [Running on demand](#running-on-demand)). It is idempotent: after it has been applied, a second run ends with `changed=0`.
 
 ```bash
 cd ansible
@@ -93,12 +96,36 @@ kubectl -n lab-tf patch resourcequota cuota --type merge -p '{"spec":{"hard":{"p
 terraform plan   # ~ "pods" = "20" -> "10"
 ```
 
+## CI: every push, on a throwaway cluster
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) proves the repository works without alarc being up. Three jobs run on GitHub-hosted runners:
+
+- **Lint and validate:** `helm lint` and `helm template`, every manifest validated by kubeconform against the Kubernetes schemas, `terraform fmt -check` and `terraform validate`, `ansible-lint` with the production profile, and `shellcheck`.
+- **Deploy on kind:** the plain manifests, then a Helm install, upgrade and rollback with a smoke test on the served page after each step (the `checksum/config` annotation must change with the ConfigMap and come back on rollback), the `deployer` RBAC checks, and Terraform apply followed by a drift test: a manual change to the quota must make `terraform plan -detailed-exitcode` exit 2, and `apply` must undo it.
+- **Jenkins end to end:** Jenkins 2.580.3 from the official chart with [`jenkins/values.yaml`](jenkins/values.yaml). The job is created as code ([JCasC and Job DSL](ci/jenkins-ci-values.yaml)) and builds the exact commit under test from the `Jenkinsfile`, on an ephemeral agent pod with the `deployer` ServiceAccount. Screenshots of the build and of the deployed page are kept as an artifact.
+
+Tool versions are pinned in the workflow and match the ones on alarc.
+
+## Running on demand
+
+alarc also runs production services in 12 GB of RAM, so k3s and Jenkins are only up for a working or demo session. [`scripts/lab.sh`](scripts/lab.sh) wraps it:
+
+```bash
+sudo scripts/lab.sh start     # k3s, node Ready, Jenkins rolled out
+sudo scripts/lab.sh status    # pods and memory used by the lab
+sudo scripts/lab.sh jenkins   # port-forward to 127.0.0.1:8080
+sudo scripts/lab.sh stop      # stops k3s and every container it runs
+```
+
+`systemctl stop k3s` alone leaves the containers running (on purpose, for upgrades), so `stop` also runs `k3s-killall.sh`, which keeps the cluster data. The walkthrough I use for a live demo is in [docs/demo.md](docs/demo.md).
+
 ## Design decisions
 
 - No Traefik or ServiceLB, because the server already has Nginx on ports 80 and 443.
 - The firewall exposes neither the Kubernetes API nor Jenkins.
 - Least privilege in CI/CD: the pipeline cannot touch anything outside `lab-helm`.
-- Pinned versions: the Helm image in the pipeline, provider ranges in Terraform, and `.terraform.lock.hcl` committed.
+- Pinned versions: the Helm image in the pipeline, provider ranges in Terraform, `.terraform.lock.hcl` committed, and every tool and action in CI.
+- The lab is not left running on a host it shares with production: it starts on demand, and CI is what proves it works on every push.
 
 ## Next steps
 
@@ -107,4 +134,4 @@ terraform plan   # ~ "pods" = "20" -> "10"
 - A `terraform plan` stage in the pipeline.
 - Metrics with Prometheus and Grafana.
 
-Names and messages inside the code are in Spanish.
+Names and messages inside the manifests, the chart and the Ansible role are in Spanish; CI and scripts are in English.
