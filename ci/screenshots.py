@@ -46,8 +46,9 @@ def main(out):
 
         shot("jenkins-job.png", f"{JOB}/")
         # Stage graph from the Pipeline Graph View plugin (the URL changed between versions).
-        if not shot("jenkins-stages.png", f"{JOB}/1/pipeline-overview/"):
-            shot("jenkins-stages.png", f"{JOB}/1/pipeline-graph/")
+        for path in ("stages/", "pipeline-overview/", "pipeline-graph/"):
+            if shot("jenkins-stages.png", f"{JOB}/1/{path}"):
+                break
         shot("jenkins-console.png", f"{JOB}/1/console", scroll_to_end=True)
         jenkins.close()
 

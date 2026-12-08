@@ -108,8 +108,8 @@ jobs:
           helm upgrade --install estado helm/estado -n lab-helm --create-namespace --rollback-on-failure --timeout 3m
           ci/smoke.sh lab-helm estado "desplegado con Helm"
           first=$(checksum)
-          helm upgrade estado helm/estado -n lab-helm --reuse-values --set-string mensaje="Revision 2, deployed from CI" --rollback-on-failure --timeout 3m
-          ci/smoke.sh lab-helm estado "Revision 2, deployed from CI"
+          helm upgrade estado helm/estado -n lab-helm --reuse-values --set-string mensaje="Revision 2 from CI" --rollback-on-failure --timeout 3m
+          ci/smoke.sh lab-helm estado "Revision 2 from CI"
           second=$(checksum)
           test "$first" != "$second"   # a new ConfigMap rolls the pods
           helm rollback estado 1 -n lab-helm --wait --timeout 3m
@@ -148,7 +148,7 @@ jobs:
           terraform plan -detailed-exitcode -input=false
 
       - name: Summary
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           {
             echo "### Cluster after the run"
@@ -200,12 +200,25 @@ jobs:
         run: ci/jenkins-run.sh "$RUNNER_TEMP/out"
 
       - name: Screenshots of Jenkins and of the deployed page
-        if: always()
+        if: ${{ !cancelled() }}
+        env:
+          # With the "screenshots" label on a pull request, the PNGs are also printed in the log
+          # (base64), to refresh docs/img without downloading the artifact.
+          PRINT_SCREENSHOTS: ${{ contains(github.event.pull_request.labels.*.name, 'screenshots') }}
         run: |
           python3 -m venv "$RUNNER_TEMP/pw"
           "$RUNNER_TEMP/pw/bin/pip" install --quiet "playwright==${PLAYWRIGHT_VERSION}"
           "$RUNNER_TEMP/pw/bin/python" -m playwright install --with-deps chromium
           ci/screenshots.sh "$RUNNER_TEMP/pw/bin/python" "$RUNNER_TEMP/out"
+          if [ "$PRINT_SCREENSHOTS" = true ]; then
+            for f in "$RUNNER_TEMP"/out/*.png; do
+              echo "::group::$(basename "$f") in base64"
+              echo "PNG-BEGIN $(basename "$f")"
+              base64 -w 76 "$f"
+              echo "PNG-END $(basename "$f")"
+              echo "::endgroup::"
+            done
+          fi
 
       - name: Diagnostics
         if: failure()
@@ -216,7 +229,7 @@ jobs:
           kubectl -n jenkins logs statefulset/jenkins -c init --tail=100 || true
 
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ !cancelled() }}
         with:
           name: jenkins-run
           path: ${{ runner.temp }}/out/
